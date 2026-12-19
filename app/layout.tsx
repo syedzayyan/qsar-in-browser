@@ -8,6 +8,10 @@ import { TargetProvider } from "../context/TargetContext";
 import { LigandProvider } from "../context/LigandContext";
 import { NotificationContextProvider } from '../context/NotificationContext';
 import { GAContextProvider } from '../context/GAContext';
+import { ChemGnnProvider } from '../context/ChemGnnContext';
+import { GnnModelProvider } from '../context/GnnModelContext';
+import { GnnTrainingProvider } from '../context/GnnTrainingContext';
+import { TrashProvider } from '../context/TrashContext';
 import PwaInstallPrompt from '../components/ui-comps/PwaInstallPrompt';
 
 export default function RootLayout({
@@ -37,8 +41,16 @@ export default function RootLayout({
                 <LigandProvider>
                   <NotificationContextProvider>
                   <GAContextProvider>
+                  <ChemGnnProvider>
+                  <GnnModelProvider>
+                  <GnnTrainingProvider>
+                  <TrashProvider>
                   {children}
                   <PwaInstallPrompt />
+                  </TrashProvider>
+                  </GnnTrainingProvider>
+                  </GnnModelProvider>
+                  </ChemGnnProvider>
                   </GAContextProvider>
                   </NotificationContextProvider>
                 </LigandProvider>

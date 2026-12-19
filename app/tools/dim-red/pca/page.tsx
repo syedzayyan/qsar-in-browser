@@ -5,6 +5,7 @@ import LigandContext from "../../../../context/LigandContext";
 import PyodideContext from "../../../../context/PyodideContext";
 import Scatterplot from "../../../../components/tools/toolViz/ScatterPlot";
 import TargetContext from "../../../../context/TargetContext";
+import TrashContext from "../../../../context/TrashContext";
 
 import { Button, Group, Modal } from "@mantine/core";
 import NotificationContext from "../../../../context/NotificationContext";
@@ -15,6 +16,7 @@ export default function PCA() {
     const { target } = useContext(TargetContext);
     const { pyodide } = useContext(PyodideContext);
     const { notifications, pushNotification } = useContext(NotificationContext);
+    const { addTrash } = useContext(TrashContext);
 
     const [opened, setOpened] = useState(false);
     const [indicesToDelete, setIndicesToDelete] = useState<number[]>([]);
@@ -44,11 +46,22 @@ export default function PCA() {
     }
 
     function handleDelete() {
+        const removedRows = ligand.filter((_, idx) => indicesToDelete.includes(idx));
         setLigand(prevLigand => {
             const updated = prevLigand.filter(
                 (_, idx) => !indicesToDelete.includes(idx)
             );
             return updated;
+        });
+        addTrash({
+            label: removedRows.map((r) => r.canonical_smiles).slice(0, 3).join(", ") || `${removedRows.length} molecule(s)`,
+            kind: `PCA selection (${removedRows.length} molecule${removedRows.length === 1 ? "" : "s"})`,
+            restore: () => {
+                setLigand(prev => {
+                    const existingIds = new Set(prev.map((r: any) => r.id));
+                    return [...prev, ...removedRows.filter((r: any) => !existingIds.has(r.id))];
+                });
+            },
         });
         close();
     }
@@ -65,7 +78,7 @@ export default function PCA() {
 
 
             <Modal opened={opened} onClose={close} title="Delete Molecules?">
-                <p>Are you sure you want to delete the selected molecules?</p>
+                <p>Delete the selected molecules from the dataset? You can undo this from the Recycle Bin.</p>
                 <Group gap={"2rem"}>
                     <Button onClick={close}>Cancel</Button>
                     <Button onClick={handleDelete}>Delete</Button>

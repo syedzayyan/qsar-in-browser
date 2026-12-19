@@ -1,18 +1,34 @@
-import { useContext, useState, useEffect, useRef, useCallback } from "react";
+import { useContext, useState, useEffect, useRef, useCallback, useMemo } from "react";
 import LigandContext from "../../../context/LigandContext";
-import { Button, Card, Grid, Modal, Loader, Text, Group } from "@mantine/core";
+import { Button, Card, Grid, Modal, Loader, Text, Group, Badge, Switch, NumberInput } from "@mantine/core";
+import { IconTrash } from "@tabler/icons-react";
 import { useDisclosure } from "@mantine/hooks";
 import TargetContext from "../../../context/TargetContext";
+import TrashContext from "../../../context/TrashContext";
 import RDKitContext from "../../../context/RDKitContext";
 import { round } from "mathjs";
 import NotificationContext from "../../../context/NotificationContext";
 import { rdkitRpc, rdkitRequestId } from "../../../components/utils/rdkit_rpc";
 import useTable from "../../../hooks/useTable";
 import TableFooter from "../../ui-comps/TableFooter";
+import GlossaryTip from "../../ui-comps/GlossaryTip";
+import FAQComp from "../../ui-comps/FAQComp";
 
 const CARD_WIDTH = 250;
 const CARD_HEIGHT = 200;
 const CARDS_PER_PAGE = 12;
+// A series counts as an "activity cliff" only when BOTH hold (tunable in
+// the UI below, these are just the starting defaults):
+// - significance: p < cliffPThreshold - this core's molecules' activity
+//   distribution is unlikely to match the rest of the dataset by chance.
+// - effect size: KS D-statistic >= cliffDThreshold - the two
+//   distributions are actually separated by a meaningful amount, not just
+//   "detectably different". D is bounded in [0, 1] and, unlike the
+//   p-value, doesn't shrink just because a series has a large count - a
+//   big series with a barely-there shift in activity has small D even
+//   though it may still cross the p-value bar easily.
+const DEFAULT_CLIFF_P_THRESHOLD = 0.05;
+const DEFAULT_CLIFF_D_THRESHOLD = 0.4;
 // Stable fallback reference - `?? []` would otherwise allocate a new empty
 // array every render, and useTable's effect depends on its `data` argument
 // by reference, so a fresh array each render re-fires it forever.
@@ -93,12 +109,16 @@ export default function MMA() {
   // If your TargetContext exposes setTarget, this will update the global target.
   // If not, `setTarget` will be undefined and we fallback to local loaded flag.
   const { target, setTarget } = useContext(TargetContext);
+  const { addTrash } = useContext(TrashContext);
   const { rdkit } = useContext(RDKitContext);
   const [opened, { open, close }] = useDisclosure(false);
   const [scaffCoreLoaded, setScaffCoresLoaded] = useState(false);
   const [specificMolArray, setSpecificMolArray] = useState([]);
   const [page, setPage] = useState(1);
   const [modalPage, setModalPage] = useState(1);
+  const [cliffsOnly, setCliffsOnly] = useState(false);
+  const [cliffPThreshold, setCliffPThreshold] = useState(DEFAULT_CLIFF_P_THRESHOLD);
+  const [cliffDThreshold, setCliffDThreshold] = useState(DEFAULT_CLIFF_D_THRESHOLD);
   const currentRequestId = useRef(null);
   const mounted = useRef(true);
   const prevOnMessage = useRef(null);
@@ -187,9 +207,56 @@ export default function MMA() {
     open();
   }
 
+  function deleteSeries(coreSmiles) {
+    if (typeof setTarget !== "function" || !target?.scaffCores) return;
+    const shortLabel = `${coreSmiles.slice(0, 40)}${coreSmiles.length > 40 ? "…" : ""}`;
+    if (!window.confirm(`Delete this matched molecular series ("${shortLabel}")? You can undo this from the Recycle Bin.`)) {
+      return;
+    }
+
+    const removedCore = target.scaffCores[0].find((c) => c[0] === coreSmiles);
+    const removedRows = target.scaffCores[1].filter((row) => row[1] === coreSmiles);
+
+    setTarget(prev => ({
+      ...prev,
+      scaffCores: [
+        prev.scaffCores[0].filter((c) => c[0] !== coreSmiles),
+        prev.scaffCores[1].filter((row) => row[1] !== coreSmiles),
+      ],
+    }));
+
+    addTrash({
+      label: shortLabel,
+      kind: `MMA series (${removedRows.length} molecule${removedRows.length === 1 ? "" : "s"})`,
+      restore: () => {
+        setTarget(prev => {
+          // The dataset can have been reset (scaffCores back to []) or re-run
+          // between the delete and the restore - nothing to put this series
+          // back into in that case.
+          const cores = prev.scaffCores?.[0];
+          const rows = prev.scaffCores?.[1];
+          if (!Array.isArray(cores) || !Array.isArray(rows)) return prev;
+          if (cores.some((c) => c[0] === coreSmiles)) return prev; // already restored/re-added
+          return {
+            ...prev,
+            scaffCores: [
+              removedCore ? [...cores, removedCore] : cores,
+              [...rows, ...removedRows],
+            ],
+          };
+        });
+      },
+    });
+  }
+
   const isRunning = notifications.some(n => n.id.startsWith("mma_") && !n.done);
 
-  const allCores = target?.scaffCores?.[0] ?? EMPTY_CORES;
+  const isCliff = (core) => core[1][1] < cliffPThreshold && core[1][2] >= cliffDThreshold;
+  const allCoresUnfiltered = target?.scaffCores?.[0] ?? EMPTY_CORES;
+  const allCores = useMemo(
+    () => (cliffsOnly ? allCoresUnfiltered.filter(isCliff) : allCoresUnfiltered),
+    [allCoresUnfiltered, cliffsOnly, cliffPThreshold, cliffDThreshold],
+  );
   const { slice: pageCores, range: coresRange } = useTable(allCores, page, CARDS_PER_PAGE);
   const { slice: pageMatched, range: matchedRange } = useTable(specificMolArray, modalPage, CARDS_PER_PAGE);
 
@@ -205,16 +272,91 @@ export default function MMA() {
   if (scaffCoreLoaded) {
     return (
       <div className="main-container">
+        <FAQComp title="What counts as an 'activity cliff' here?">
+          <Text size="sm" mb="xs">
+            For each core (scaffold), this compares the activity values of molecules that share it against
+            every other molecule's activity, using a Kolmogorov-Smirnov (KS) test - not a single pairwise
+            R-group swap, but whether this core's whole group of molecules looks unusually potent/weak
+            compared to the rest of the dataset.
+          </Text>
+          <Text size="sm" mb="xs">
+            Two numbers gate the "Activity Cliff" label, and both matter: <b>p</b> is how unlikely that
+            difference is to be chance (lower = more confident there's a real difference), and <b>D</b> is how
+            big the difference actually is (0-1, unaffected by how many molecules share the core). Use p alone
+            and a big, common series can look "significant" from sample size alone even when the actual shift
+            in activity is small - D is what rules that out.
+          </Text>
+          <Text size="sm">
+            Lower the p threshold or raise the D threshold for a stricter, more conservative list; raise p or
+            lower D to see more borderline series.
+          </Text>
+        </FAQComp>
+
+        <Group justify="space-between" mb="sm" mt="sm" wrap="wrap">
+          <Switch
+            label={`Show only activity cliffs (p < ${cliffPThreshold}, D ≥ ${cliffDThreshold})`}
+            checked={cliffsOnly}
+            onChange={(e) => { setCliffsOnly(e.currentTarget.checked); setPage(1); }}
+          />
+          <Group gap="sm">
+            <NumberInput
+              label={
+                <Group gap={4} wrap="nowrap">
+                  <span>p threshold</span>
+                  <GlossaryTip>
+                    Significance cutoff for the KS test. Lower = stricter (fewer false positives, but can miss
+                    real cliffs in smaller series). 0.05 is the conventional "unlikely by chance" cutoff.
+                  </GlossaryTip>
+                </Group>
+              }
+              value={cliffPThreshold}
+              min={0.0001}
+              max={1}
+              step={0.01}
+              decimalScale={4}
+              w={140}
+              onChange={(v) => { setCliffPThreshold(Number(v)); setPage(1); }}
+            />
+            <NumberInput
+              label={
+                <Group gap={4} wrap="nowrap">
+                  <span>D threshold</span>
+                  <GlossaryTip>
+                    Minimum effect size (KS D-statistic, 0-1): how separated this core's activity distribution
+                    is from the rest of the dataset's, regardless of sample size. Raise it to only flag large,
+                    unmistakable shifts; lower it to see subtler ones too.
+                  </GlossaryTip>
+                </Group>
+              }
+              value={cliffDThreshold}
+              min={0}
+              max={1}
+              step={0.05}
+              decimalScale={2}
+              w={140}
+              onChange={(v) => { setCliffDThreshold(Number(v)); setPage(1); }}
+            />
+          </Group>
+          <Text size="sm" c="dimmed">{allCores.length} series</Text>
+        </Group>
+
         <Grid grow>
           {pageCores.map((cores, key) => (
             <Grid.Col span={4} key={key}>
               <Card shadow="sm" padding="lg" radius="md" withBorder>
                 <MoleculeSvgCard svg={coreSvgs[cores[0]]} />
                 <br />
-                <span>Count : {cores[1][0]}</span>
+                <Group gap="xs">
+                  <span>Count : {cores[1][0]}</span>
+                  {isCliff(cores) && <Badge color="red" variant="light">Activity Cliff (p={cores[1][1].toFixed(3)}, D={cores[1][2].toFixed(2)})</Badge>}
+                </Group>
                 <br />
-                <br />
-                <Button onClick={() => scaffoldFinder(cores[0])}>Matched Molecules</Button>
+                <Group gap="xs">
+                  <Button onClick={() => scaffoldFinder(cores[0])}>Matched Molecules</Button>
+                  <Button color="red" variant="light" leftSection={<IconTrash size={14} />} onClick={() => deleteSeries(cores[0])}>
+                    Delete Series
+                  </Button>
+                </Group>
               </Card>
             </Grid.Col>
           ))}

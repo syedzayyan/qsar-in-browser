@@ -29,23 +29,26 @@ export default function DisplayGraph() {
       <h1>Scaffold Tree</h1>
       <details open={false}>
         <summary>How to interpret these results</summary>
+          <div>
           <p>
-          After generating the initial tree structure, the 'Tree View' or the 'Node View' can be selected to 
-          understand the core chemical structures (scaffolds) of the dataset. Scaffolds are displayed where 
-          '*' represents any atom and '--' represents any bond type. 
+          After generating the initial tree structure, the 'Tree View' or the 'Node View' can be selected to
+          understand the core chemical structures (scaffolds) of the dataset. Scaffolds are displayed where
+          '*' represents any atom and '--' represents any bond type.
+          </p>
             <ul>
               <li>
-                <b>Tree View</b> presents a hierarchical tree of scaffold or molecule cards. 
-                Each card can be selected to reveal more specific substructure cards belonging to 
-                the selected generalised scaffold structure. Eventually the increasingly specific 
+                <b>Tree View</b> presents a hierarchical tree of scaffold or molecule cards.
+                Each card can be selected to reveal more specific substructure cards belonging to
+                the selected generalised scaffold structure. Eventually the increasingly specific
                 structures represent the individual molecules of the dataset.
               </li>
               <li>
                 <b>Node View</b> presents the same tree structure data via a mathematical graph or network representation. Each
-                general scaffold can be selected to view it as a central node connecting to neighbouring nodes. The 
-                neighbouring nodes are the immediate, more specific substructures. 
+                general scaffold can be selected to view it as a central node connecting to neighbouring nodes. The
+                neighbouring nodes are the immediate, more specific substructures.
               </li>
-            </ul>          </p>
+            </ul>
+          </div>
       </details>
       <details open={false}>
         <summary>How is the scaffold tree generated?</summary>

@@ -1,8 +1,9 @@
 import { useContext, useState } from 'react';
 import LigandContext from '../../context/LigandContext';
 import TargetContext from '../../context/TargetContext';
-import { Button, Group, Modal, NavLink } from '@mantine/core';
-import { IconRefresh } from '@tabler/icons-react';
+import TrashContext from '../../context/TrashContext';
+import { Badge, Button, Group, Modal, NavLink, Stack, Text } from '@mantine/core';
+import { IconRefresh, IconTrash, IconArrowBackUp, IconX } from '@tabler/icons-react';
 import Link from 'next/link';
 import { useDisclosure } from '@mantine/hooks';
 
@@ -10,9 +11,11 @@ import { useDisclosure } from '@mantine/hooks';
 export default function CornerMenu({ onNavigate }: { onNavigate?: () => void }) {
   const [fileName, setFileName] = useState("Untitled");
   const [opened, { open, close }] = useDisclosure(false);
+  const [trashOpened, { open: openTrash, close: closeTrash }] = useDisclosure(false);
 
   const { ligand, setLigand } = useContext(LigandContext);
   const { target, setTarget } = useContext(TargetContext);
+  const { trash, restoreTrash, removeTrash, clearTrash } = useContext(TrashContext);
 
   async function resetApp() {
     if (
@@ -47,6 +50,7 @@ export default function CornerMenu({ onNavigate }: { onNavigate?: () => void }) 
       // ignore
     }
 
+    clearTrash();
     setLigand([]);
     setTarget({
       target_id: "",
@@ -112,6 +116,7 @@ export default function CornerMenu({ onNavigate }: { onNavigate?: () => void }) 
 
           <NavLink label="Machine Learning">
             <NavLink component={Link} href="/tools/ml/fp" label="Train a Model" onClick={onNavigate} />
+            <NavLink component={Link} href="/tools/ml/gnn" label="Graph Neural Network (Beta)" onClick={onNavigate} />
           </NavLink>
 
           <NavLink label="Model Predictions">
@@ -131,6 +136,20 @@ export default function CornerMenu({ onNavigate }: { onNavigate?: () => void }) 
       )}
 
       <NavLink
+        label={
+          <Group gap={6} wrap="nowrap">
+            <span>Recycle Bin</span>
+            {trash.length > 0 && <Badge size="xs" circle>{trash.length}</Badge>}
+          </Group>
+        }
+        leftSection={<IconTrash size={16} />}
+        onClick={() => {
+          onNavigate?.();
+          openTrash();
+        }}
+      />
+
+      <NavLink
         label="Reset App"
         leftSection={<IconRefresh size={16} />}
         onClick={() => {
@@ -138,6 +157,36 @@ export default function CornerMenu({ onNavigate }: { onNavigate?: () => void }) 
           resetApp();
         }}
       />
+
+      <Modal opened={trashOpened} onClose={closeTrash} title="Recycle Bin" size="lg">
+        {trash.length === 0 ? (
+          <Text size="sm" c="dimmed">Nothing deleted this session yet.</Text>
+        ) : (
+          <Stack gap="xs">
+            <Group justify="flex-end">
+              <Button size="xs" variant="subtle" color="red" onClick={clearTrash}>
+                Empty Recycle Bin
+              </Button>
+            </Group>
+            {trash.map((entry) => (
+              <Group key={entry.id} justify="space-between" wrap="nowrap" gap="sm" p="xs" style={{ border: "1px solid var(--mantine-color-default-border)", borderRadius: 4 }}>
+                <div style={{ minWidth: 0 }}>
+                  <Text size="sm" truncate title={entry.label}>{entry.label}</Text>
+                  <Text size="xs" c="dimmed">{entry.kind} · {new Date(entry.deletedAt).toLocaleTimeString()}</Text>
+                </div>
+                <Group gap={4} wrap="nowrap">
+                  <Button size="xs" variant="light" leftSection={<IconArrowBackUp size={14} />} onClick={() => restoreTrash(entry.id)}>
+                    Restore
+                  </Button>
+                  <Button size="xs" variant="subtle" color="red" leftSection={<IconX size={14} />} onClick={() => removeTrash(entry.id)}>
+                    Delete Forever
+                  </Button>
+                </Group>
+              </Group>
+            ))}
+          </Stack>
+        )}
+      </Modal>
     </Group>
     </div>
   )

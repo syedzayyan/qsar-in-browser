@@ -1,5 +1,15 @@
 import { ReactNode, createContext, useState, useEffect } from "react";
 
+// crypto.randomUUID() only exists in secure contexts (HTTPS, or localhost
+// specifically) - it's simply undefined over plain HTTP on a LAN IP (e.g.
+// testing from a phone against the dev server's network URL), which isn't
+// secure. This is just a UI list key, not a security-sensitive ID, so a
+// plain random string (same pattern already used for request IDs elsewhere
+// in this app) works everywhere without that restriction.
+function generateNotificationId(): string {
+  return `notif_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+}
+
 export interface AppNotification {
   id: string;
   message: string;
@@ -31,7 +41,7 @@ export function NotificationContextProvider({ children }: { children: ReactNode 
     setNotifications((prev) => {
       const notification = "id" in n && n.id
         ? { ...n, updatedAt: Date.now() }
-        : { ...n, id: crypto.randomUUID(), createdAt: Date.now() };
+        : { ...n, id: generateNotificationId(), createdAt: Date.now() };
 
       const index = prev.findIndex((notif) => notif.id === notification.id);
       if (index !== -1) {

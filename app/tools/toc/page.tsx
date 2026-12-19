@@ -82,9 +82,19 @@ const ALL_DESC_COLS = [
     description:
       "Fraction of sp3 Carbons: The ratio of sp3-hybridized carbons to total carbons, indicating three-dimensional complexity and shapeliness.",
   },
+  {
+    key: "Ro5Violations",
+    label: "Ro5 Violations",
+    description:
+      "Lipinski's Rule of Five: a rough, decades-old heuristic for oral drug-likeness (MW>500, LogP>5, HBD>5, or HBA>10 each count as one violation). 0-1 is typically fine; more is worth a second look, not an automatic rejection.",
+  },
 ];
 
-const MINIMAL_KEYS = [];
+// Shown by default the moment descriptors are computed - without this,
+// clicking "Add Physicochemical Descriptors" appeared to do nothing (the
+// computation succeeded, but every column stayed hidden until you manually
+// re-clicked each chip). The rest stay one click away via the chips below.
+const MINIMAL_KEYS = ["MW", "LogP", "HBA", "HBD", "TPSA", "Ro5Violations"];
 
 type DescMap = Record<string, Record<string, number | null>>;
 

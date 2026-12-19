@@ -21,18 +21,34 @@
 //    as pages are visited, enough to make previously-visited pages work
 //    offline.
 
-const CACHE_VERSION = "qitb-v3";
+const CACHE_VERSION = "qitb-v5";
 const HEAVY_CACHE = `${CACHE_VERSION}-heavy`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 
 const PRECACHE_URLS = ["/", "/manifest.json", "/rdkit/RDKit_minimal.js", "/rdkit/RDKit_minimal.wasm"];
 
 function isImmutableAsset(url) {
-  return url.hostname === "cdn.jsdelivr.net" || url.pathname.startsWith("/rdkit/");
+  // RDKit's own WASM build, and CheMeleon's pretrained weights - large,
+  // and content at these URLs genuinely doesn't change (a version bump
+  // would land at a new URL/filename). chem_gnn_rs.js/.wasm are NOT
+  // included here even though they're also a WASM build: unlike RDKit,
+  // this crate is actively developed in this repo and gets rebuilt at
+  // these same filenames, so treating it cache-first-forever meant a
+  // browser that had ever loaded the GNN page got stuck on whatever
+  // build was current at the time, silently, forever - see isAppScript.
+  return (
+    url.hostname === "cdn.jsdelivr.net" ||
+    url.pathname.startsWith("/rdkit/") ||
+    url.pathname === "/chem_gnn_rs/chemeleon_encoder.safetensors"
+  );
 }
 
 function isAppScript(url) {
-  return url.pathname.startsWith("/workers/") || url.pathname.startsWith("/python/");
+  return (
+    url.pathname.startsWith("/workers/") ||
+    url.pathname.startsWith("/python/") ||
+    (url.pathname.startsWith("/chem_gnn_rs/") && url.pathname !== "/chem_gnn_rs/chemeleon_encoder.safetensors")
+  );
 }
 
 self.addEventListener("install", (event) => {

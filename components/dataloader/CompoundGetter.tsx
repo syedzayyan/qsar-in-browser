@@ -1,4 +1,4 @@
-import { useContext, useState, useEffect } from "react";
+import { useContext, useState, useEffect, useRef } from "react";
 import TargetContext from "../../context/TargetContext";
 import LigandContext from "../../context/LigandContext";
 import NotificationContext from "../../context/NotificationContext";
@@ -21,6 +21,12 @@ export default function CompoundGetter() {
   const [ligandSearch, setLigandSearch] = useState(false);
   const [loading, setLoading] = useState(false);
   const [progress, setProgress] = useState(0);
+  // `loading` alone can't gate the button: setState doesn't take effect until
+  // the next render, so a double-click (or an impatient second click while the
+  // first fetch is still in flight) would fire a whole second paginated
+  // download that races the first one into setLigand. This ref flips
+  // synchronously on the click itself.
+  const fetchInFlight = useRef(false);
 
   // -----------------------------
   // Fetch count for selected combo
@@ -99,6 +105,9 @@ useEffect(() => {
   }
 
   function fetchData() {
+    if (fetchInFlight.current) return;
+    fetchInFlight.current = true;
+
     getFullActivityData(
       `/chembl/api/data/activity?format=json&target_chembl_id=${target.target_id}&type=${unit}&target_organism=Homo%20sapiens&assay_type=${binding}&relation==`
     )
@@ -115,6 +124,9 @@ useEffect(() => {
         setLoading(false);
         setLigandSearch(false);
         pushNotification({ type: "warning", message: CHEMBL_DOWN_MESSAGE });
+      })
+      .finally(() => {
+        fetchInFlight.current = false;
       });
 
     setTarget({
@@ -147,6 +159,7 @@ useEffect(() => {
           label="Assay Type"
           value={binding}
           onChange={(v) => v && setBinding(v)}
+          disabled={loading}
           data={[
             { value: "B", label: "Binding" },
             { value: "F", label: "Functional" },
@@ -162,6 +175,7 @@ useEffect(() => {
           label="Unit Type"
           value={unit}
           onChange={(v) => v && setUnit(v)}
+          disabled={loading}
           data={[
             { value: "Ki", label: "Ki" },
             { value: "IC50", label: "IC50" },
@@ -184,8 +198,8 @@ useEffect(() => {
           )}
         </div>
 
-        <Button fullWidth onClick={fetchData}>
-          Fetch Full Dataset
+        <Button fullWidth onClick={fetchData} loading={loading} disabled={loading}>
+          {loading ? "Fetching..." : "Fetch Full Dataset"}
         </Button>
 
         {loading && (

@@ -30,11 +30,31 @@ export default function PwaInstallPrompt() {
   const [visible, setVisible] = useState(false);
   const [iosHint, setIosHint] = useState(false);
 
-  // Register the service worker regardless of whether we show any install UI.
+  // Register the service worker regardless of whether we show any install UI
+  // - but ONLY in production. Next's dev server serves its own JS chunks at
+  // stable (non-content-hashed) URLs that change on every edit; the SW's
+  // stale-while-revalidate strategy for "everything else same-origin" (see
+  // sw.js) would keep serving whatever chunk it cached last, one code change
+  // behind, forever - and can fight Fast Refresh outright. If one's already
+  // registered from an earlier visit (e.g. before this check existed, or
+  // from testing a production build locally), clean it up so dev doesn't
+  // stay stuck on stale JS.
   useEffect(() => {
-    if ("serviceWorker" in navigator) {
+    if (!("serviceWorker" in navigator)) return;
+
+    if (process.env.NODE_ENV === "production") {
       navigator.serviceWorker.register("/sw.js").catch((err) => {
         console.warn("Service worker registration failed:", err);
+      });
+      return;
+    }
+
+    navigator.serviceWorker.getRegistrations().then((regs) => {
+      regs.forEach((reg) => reg.unregister());
+    });
+    if ("caches" in window) {
+      caches.keys().then((keys) => {
+        keys.filter((k) => k.startsWith("qitb-")).forEach((k) => caches.delete(k));
       });
     }
   }, []);

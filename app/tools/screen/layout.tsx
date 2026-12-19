@@ -1,6 +1,6 @@
 "use client"
 import { useContext, useState, createContext, useEffect } from "react";
-import { Card, Button, Group, Text, Badge, Flex, Switch, Stack } from '@mantine/core';
+import { Card, Button, Group, Text, Badge, Flex, Switch, Stack, SegmentedControl } from '@mantine/core';
 import { IconUpload, IconDatabase, IconCpu2 } from '@tabler/icons-react';
 import RDKitContext from "../../../context/RDKitContext";
 import PyodideContext from "../../../context/PyodideContext";
@@ -8,6 +8,9 @@ import Loader from "../../../components/ui-comps/Loader";
 import CSVLoader from "../../../components/dataloader/CSVLoader";
 import NotificationContext from "../../../context/NotificationContext";
 import TargetContext from "../../../context/TargetContext";
+import ChemGnnContext from "../../../context/ChemGnnContext";
+import GnnModelContext from "../../../context/GnnModelContext";
+import { rdkitRpc, rdkitRequestId } from "../../../components/utils/rdkit_rpc";
 import Papa from 'papaparse';
 
 export const ScreenDataContext = createContext([]);
@@ -17,12 +20,15 @@ export default function ScreenLayout({ children }) {
     const [screenData, setScreenData] = useState([]);
     const [broadLoading, setBroadLoading] = useState(false);
     const [autoRunML, setAutoRunML] = useState(true);  // NEW: Auto-run toggle
+    const [scoringModel, setScoringModel] = useState<"classical" | "gnn">("classical");
     const { pushNotification } = useContext(NotificationContext);
     const screenDataContextValue = screenData;
 
     const { rdkit } = useContext(RDKitContext);
     const { pyodide } = useContext(PyodideContext);
     const { target } = useContext(TargetContext);
+    const { chemGnn } = useContext(ChemGnnContext);
+    const { gnnModel } = useContext(GnnModelContext);
     let newScreenData = screenData;
 
     // Load Broad + optional auto-ML
@@ -72,13 +78,18 @@ export default function ScreenLayout({ children }) {
     };
 
     async function callofScreenFunction(data) {
-        pushNotification({ message: "Running ML Model on Ligands" });
-
         const workingData = [...newScreenData];
         workingData.forEach(obj => {
             obj["canonical_smiles"] = obj[data.smi_column];
             delete obj[data.smi_column];
         });
+
+        if (scoringModel === "gnn") {
+            await runGnnScoring(workingData);
+            return;
+        }
+
+        pushNotification({ message: "Running ML Model on Ligands" });
 
         const requestId = `ml_screen_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
         const inferenceType = target.machine_learning_inference_type;
@@ -121,6 +132,31 @@ export default function ScreenLayout({ children }) {
         });
     }
 
+    // Scores every row against the GNN/CheMeleon model trained on
+    // /tools/ml/gnn, via that same worker instance (see ChemGnnContext) -
+    // parallel path to the classical RF/XGBoost branch above.
+    async function runGnnScoring(workingData: Record<string, any>[]) {
+        if (!chemGnn?.postMessage || !gnnModel.ready) {
+            pushNotification({ type: "warning", message: "No trained GNN model - train one on the GNN page first." });
+            return;
+        }
+        pushNotification({ message: `Scoring with GNN model (${gnnModel.label})...` });
+        try {
+            const id = rdkitRequestId("gnn_screen");
+            const result = await rdkitRpc(
+                chemGnn,
+                { function: "predict_batch", id, smiles: workingData.map((row) => row.canonical_smiles) },
+                "predict_batch",
+                (message) => pushNotification({ id, message, done: false, autoClose: false }),
+            );
+            const updated = workingData.map((row, i) => ({ ...row, predictions: result.predictions[i] }));
+            setScreenData(updated);
+            pushNotification({ message: "GNN scoring complete" });
+        } catch (e: any) {
+            pushNotification({ type: "warning", message: `GNN scoring failed: ${e.message || e}` });
+        }
+    }
+
     if (!loaded) {
         return <Loader loadingText="Running ML Model on Ligands....." />;
     }
@@ -129,9 +165,27 @@ export default function ScreenLayout({ children }) {
         <div className="tools-container">
             <ScreenDataContext.Provider value={screenDataContextValue}>
                 <div style={{ height: "35vh", padding: '1rem' }}>
-                    <Text size="lg" fw={500} mb="lg" ta="center">
+                    <Text size="lg" fw={500} mb="xs" ta="center">
                         Load Dataset → Run ML Screening
                     </Text>
+
+                    <Stack gap={4} align="center" mb="lg">
+                        <SegmentedControl
+                            value={scoringModel}
+                            onChange={(v) => setScoringModel(v as "classical" | "gnn")}
+                            data={[
+                                { value: "classical", label: "Classical (RF/XGBoost)" },
+                                { value: "gnn", label: "GNN model", disabled: !gnnModel.ready },
+                            ]}
+                        />
+                        <Text size="xs" c="dimmed">
+                            {scoringModel === "gnn"
+                                ? `Scoring with the GNN model trained on /tools/ml/gnn (${gnnModel.label}).`
+                                : gnnModel.ready
+                                    ? `A GNN model (${gnnModel.label}) is also available - switch above to score with it instead.`
+                                    : "Train a model on /tools/ml/gnn to unlock GNN scoring here."}
+                        </Text>
+                    </Stack>
 
                     <Group justify="center" gap="xl" wrap="wrap">
                         {/* CARD 1: CSV Upload */}

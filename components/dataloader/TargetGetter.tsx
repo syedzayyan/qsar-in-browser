@@ -20,6 +20,7 @@ export default function TargetGetter() {
   function fetchTarget(e) {
     e.preventDefault();
     if (!targetQuery || targetQuery.trim().length < 3) return;
+    if (loading) return; // a second Enter while the first search is in flight
 
     setLoading(true);
     fetch(

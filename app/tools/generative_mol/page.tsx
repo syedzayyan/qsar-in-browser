@@ -20,6 +20,7 @@ import {
   ActionIcon,
   Tooltip,
   Loader,
+  SegmentedControl,
 } from "@mantine/core";
 import {
   IconPlayerPlay,
@@ -33,6 +34,9 @@ import { useGAContext } from "../../../context/GAContext";
 import RDKitContext from "../../../context/RDKitContext";
 import PyodideContext from "../../../context/PyodideContext";
 import TargetContext from "../../../context/TargetContext";
+import ChemGnnContext from "../../../context/ChemGnnContext";
+import GnnModelContext from "../../../context/GnnModelContext";
+import ActivityInterpretation from "../../../components/ui-comps/ActivityInterpretation";
 import MoleculeStructure from "../../../components/tools/toolComp/MoleculeStructure";
 import { readFpSettings } from "../../../components/utils/get_fp_settings";
 import { rdkitRpc, rdkitRequestId } from "../../../components/utils/rdkit_rpc";
@@ -125,13 +129,41 @@ async function scoreBatch(
   return { smiles, scores };
 }
 
+// Same shape as scoreBatch above, but scores with the GNN/CheMeleon model
+// trained on /tools/ml/gnn instead of the classical RF/XGBoost pipeline -
+// both the GNN's predict() (classification: a probability already in
+// [0, 1], regression: the raw value) are directly comparable/maximizable
+// scores, so no extractScore-style unwrapping is needed here.
+async function scoreBatchGnn(
+  chemGnn: any,
+  smilesArray: string[],
+): Promise<{ smiles: string[]; scores: number[] }> {
+  const id = rdkitRequestId("ga_gnn_score");
+  const data = await rdkitRpc(
+    chemGnn,
+    { function: "predict_batch", id, smiles: smilesArray },
+    "predict_batch",
+  );
+  const smiles: string[] = [];
+  const scores: number[] = [];
+  data.predictions.forEach((p: number | null, i: number) => {
+    if (p === null) return;
+    smiles.push(smilesArray[i]);
+    scores.push(p);
+  });
+  return { smiles, scores };
+}
+
 export default function GenerativeMol() {
   const { gaState, setGAState } = useGAContext();
   const { rdkit } = useContext(RDKitContext);
   const { pyodide } = useContext(PyodideContext);
   const { target } = useContext(TargetContext);
+  const { chemGnn } = useContext(ChemGnnContext);
+  const { gnnModel } = useContext(GnnModelContext);
 
   const [settings, setSettings] = useState({ maxGenerations: 5 });
+  const [scoringModel, setScoringModel] = useState<"classical" | "gnn">("classical");
   const [seedSmiles, setSeedSmiles] = useState<string[]>(DEFAULT_SMILES);
   const [editingSeeds, setEditingSeeds] = useState(false);
   const [seedDraft, setSeedDraft] = useState("");
@@ -143,7 +175,8 @@ export default function GenerativeMol() {
 
   const isRunning = gaState.isRunning;
   const hasResults = !isRunning && gaState.population.length > 0;
-  const canRun = !!target.machine_learning && (target.activity_columns?.length ?? 0) > 0;
+  const classicalReady = !!target.machine_learning && (target.activity_columns?.length ?? 0) > 0;
+  const canRun = scoringModel === "gnn" ? gnnModel.ready : classicalReady;
 
   // ── Seed editing ───────────────────────────────────────────────────────────
   const startEditing = () => {
@@ -187,9 +220,10 @@ export default function GenerativeMol() {
     }
   }, []);
 
-  // ── GA loop (runs on the main thread, driving the rdkit + pyodide workers) ──
+  // ── GA loop (runs on the main thread, driving the rdkit + pyodide/GNN workers) ──
   const startGA = useCallback(async () => {
-    if (isRunning || !rdkit || !pyodide || seedSmiles.length === 0 || !canRun) return;
+    const gnnMode = scoringModel === "gnn";
+    if (isRunning || !rdkit || (gnnMode ? !chemGnn : !pyodide) || seedSmiles.length === 0 || !canRun) return;
 
     cancelledRef.current = false;
     setGaError(null);
@@ -207,14 +241,12 @@ export default function GenerativeMol() {
       const modelKind = target.machine_learning_inference_type || "regression";
       const populationSize = seedSmiles.length;
       const offspringSize = seedSmiles.length;
+      const score = (smilesArr: string[]) =>
+        gnnMode
+          ? scoreBatchGnn(chemGnn, smilesArr)
+          : scoreBatch(rdkit, pyodide, smilesArr, fpSettings, modelKind);
 
-      let { smiles: population, scores } = await scoreBatch(
-        rdkit,
-        pyodide,
-        seedSmiles.slice(0, populationSize),
-        fpSettings,
-        modelKind,
-      );
+      let { smiles: population, scores } = await score(seedSmiles.slice(0, populationSize));
 
       for (let gen = 0; gen < settings.maxGenerations; gen++) {
         if (cancelledRef.current) break;
@@ -230,7 +262,7 @@ export default function GenerativeMol() {
         );
 
         const offspring = await mutateBatchRpc(rdkit, parents);
-        const offspringScored = await scoreBatch(rdkit, pyodide, offspring, fpSettings, modelKind);
+        const offspringScored = await score(offspring);
 
         const pool = [...population, ...offspringScored.smiles];
         const poolScores = [...scores, ...offspringScored.scores];
@@ -257,7 +289,7 @@ export default function GenerativeMol() {
     } finally {
       setGAState((prev) => ({ ...prev, isRunning: false }));
     }
-  }, [isRunning, rdkit, pyodide, seedSmiles, settings, canRun, target, setGAState]);
+  }, [isRunning, rdkit, pyodide, chemGnn, scoringModel, seedSmiles, settings, canRun, target, setGAState]);
 
   const resetGA = useCallback(() => {
     cancelledRef.current = true;
@@ -304,9 +336,9 @@ export default function GenerativeMol() {
           <Badge color={statusColor}>{gaStatus}</Badge>
         </Group>
         <Text size="sm" c="dimmed">
-          Genetic Algorithm for molecule optimisation using RDKit.js, scored by the classical ML
-          model you've already trained on this dataset. This is a new, experimental feature -
-          results and APIs may change.
+          Genetic Algorithm for molecule optimisation using RDKit.js, scored by a model you've
+          already trained on this dataset - the classical RF/XGBoost pipeline, or the GNN/CheMeleon
+          model from /tools/ml/gnn. This is a new, experimental feature - results and APIs may change.
         </Text>
       </div>
 
@@ -319,9 +351,15 @@ export default function GenerativeMol() {
               <Button
                 leftSection={<IconPlayerPlay size={18} />}
                 onClick={startGA}
-                disabled={isRunning || !rdkit || !pyodide || seedSmiles.length === 0 || !canRun}
+                disabled={
+                  isRunning ||
+                  !rdkit ||
+                  (scoringModel === "gnn" ? !chemGnn : !pyodide) ||
+                  seedSmiles.length === 0 ||
+                  !canRun
+                }
                 loading={isRunning}
-                title={!canRun ? "Train a classical ML model first" : undefined}
+                title={!canRun ? `Train a ${scoringModel === "gnn" ? "GNN" : "classical"} model first` : undefined}
               >
                 {isRunning ? "Running..." : "Start GA"}
               </Button>
@@ -354,13 +392,23 @@ export default function GenerativeMol() {
                 <Text size="sm" fw={500}>
                   Scoring model
                 </Text>
-                <Badge color={canRun ? "blue" : "gray"} variant="light">
-                  Classical ML {canRun ? `(${target.machine_learning_inference_type})` : "- no model"}
-                </Badge>
+                <SegmentedControl
+                  size="xs"
+                  value={scoringModel}
+                  onChange={(v) => setScoringModel(v as "classical" | "gnn")}
+                  disabled={isRunning}
+                  data={[
+                    { value: "classical", label: "Classical RF/XGBoost" },
+                    { value: "gnn", label: "GNN model", disabled: !gnnModel.ready },
+                  ]}
+                />
                 {!canRun && (
                   <Text size="xs" c="orange">
-                    ⚠ Train a classical ML model on this dataset first
+                    ⚠ Train a {scoringModel === "gnn" ? "GNN model on /tools/ml/gnn" : "classical model on this dataset"} first
                   </Text>
+                )}
+                {canRun && scoringModel === "gnn" && (
+                  <Text size="xs" c="dimmed">Using: {gnnModel.label}</Text>
                 )}
               </Stack>
             </Group>
@@ -405,9 +453,17 @@ export default function GenerativeMol() {
       {/* ── Final results ── */}
       {hasResults && (
         <Card withBorder p="lg" radius="md">
-          <Title order={4} mb="md">
+          <Title order={4} mb={4}>
             Final Results (Top 10)
           </Title>
+          {gaState.scores.length > 0 && (
+            <ActivityInterpretation
+              columnName={target.activity_columns?.[0] || ""}
+              value={gaState.scores[0]}
+              task={target.machine_learning_inference_type === "classification" ? "classification" : "regression"}
+            />
+          )}
+          <div style={{ height: 8 }} />
           <div style={{ maxHeight: 400, overflowY: "auto" }}>
             <Table striped highlightOnHover>
               <Table.Thead>

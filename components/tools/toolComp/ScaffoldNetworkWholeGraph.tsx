@@ -80,7 +80,9 @@ const ScaffoldNetworkWholeGraph = ({ imageSize = 120, width = 928, height = 680,
       .call(drag(simulation));
 
     node.append("title")
-      .text(d => d.smiles);
+      .text(d => d.originalIds && d.originalIds.length > 0
+        ? `${d.smiles}\nDataset ID${d.originalIds.length > 1 ? 's' : ''}: ${d.originalIds.join(', ')}`
+        : d.smiles);
 
     simulation.on("tick", () => {
       link
