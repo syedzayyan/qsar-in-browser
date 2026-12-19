@@ -6,12 +6,24 @@
 // app/tools/screen/layout.tsx) into a promise.
 const RPC_TIMEOUT_MS = 60000;
 
-export function rdkitRpc(rdkit: any, message: any, expectFunction: string): Promise<any> {
+export function rdkitRpc(
+  rdkit: any,
+  message: any,
+  expectFunction: string,
+  onProgress?: (message: string) => void,
+): Promise<any> {
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      rdkit.removeEventListener("message", handler);
-      reject(new Error(`Timed out waiting for RDKit worker (${expectFunction})`));
-    }, RPC_TIMEOUT_MS);
+    // Sliding timeout: a long-running op (CheMeleon weights + many
+    // molecules, many-epoch training) keeps resetting this as long as it's
+    // still reporting progress - it only fires on a genuine hang.
+    let timer: ReturnType<typeof setTimeout>;
+    const arm = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        rdkit.removeEventListener("message", handler);
+        reject(new Error(`Timed out waiting for RDKit worker (${expectFunction})`));
+      }, RPC_TIMEOUT_MS);
+    };
 
     const handler = (event: MessageEvent) => {
       if (event.data.id !== message.id) return;
@@ -21,12 +33,18 @@ export function rdkitRpc(rdkit: any, message: any, expectFunction: string): Prom
         reject(new Error(event.data.error));
         return;
       }
-      if (event.data.function !== expectFunction) return; // progress messages etc - keep waiting
+      if (event.data.function !== expectFunction) {
+        // progress ping (e.g. { id, message }) - keep waiting
+        if (typeof event.data.message === "string") onProgress?.(event.data.message);
+        arm();
+        return;
+      }
       clearTimeout(timer);
       rdkit.removeEventListener("message", handler);
       resolve(event.data);
     };
 
+    arm();
     rdkit.addEventListener("message", handler);
     rdkit.postMessage(message);
   });

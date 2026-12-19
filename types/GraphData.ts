@@ -5,6 +5,9 @@ export interface GraphNode {
   molCounts: number;
   nodeType: "whole" | "fragment";
   image?: string;
+  // Original database/dataset IDs of the input molecules that canonicalize
+  // to this node's SMILES. Only populated on "whole" nodes.
+  originalIds?: (string | number)[];
 }
 
 export interface GraphEdge {

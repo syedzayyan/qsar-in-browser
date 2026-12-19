@@ -3,12 +3,70 @@ import TagComponent from "../../ui-comps/Tags";
 import ScaffoldNetworkWholeGraph from "./ScaffoldNetworkWholeGraph";
 import { useDisclosure } from "@mantine/hooks";
 import { Button, Card, Grid, Group, Modal } from "@mantine/core";
+import { IconTrash } from "@tabler/icons-react";
 import { ScaffoldGraph } from "../../../types/GraphData";
 import TargetContext from "../../../context/TargetContext";
+import TrashContext from "../../../context/TrashContext";
 
 const GraphComponent: React.FC<any> = () => {
     const [opened, { open, close }] = useDisclosure(false);
-    const { target } = useContext(TargetContext);
+    const { target, setTarget } = useContext(TargetContext);
+    const { addTrash } = useContext(TrashContext);
+
+    // Deletes nodeId and everything reachable from it via outgoing edges
+    // (i.e. its more-abstracted descendant scaffolds), plus the edges that
+    // touch any removed node.
+    function deleteBranch(nodeId: string, label: string) {
+        const childrenOf: Record<string, string[]> = {};
+        target.scaffold_network.edges.forEach((e) => {
+            (childrenOf[e.source] ||= []).push(e.target);
+        });
+
+        const toRemove = new Set([nodeId]);
+        const queue = [nodeId];
+        while (queue.length) {
+            const current = queue.shift()!;
+            for (const next of childrenOf[current] || []) {
+                if (!toRemove.has(next)) {
+                    toRemove.add(next);
+                    queue.push(next);
+                }
+            }
+        }
+
+        if (!window.confirm(`Delete "${label}" and its ${toRemove.size - 1} descendant node(s) from the scaffold network? You can undo this from the Recycle Bin.`)) {
+            return;
+        }
+
+        const removedNodes = target.scaffold_network.nodes.filter((n: any) => toRemove.has(n.id));
+        const removedEdges = target.scaffold_network.edges.filter((e: any) => toRemove.has(e.source) || toRemove.has(e.target));
+
+        setTarget(prev => ({
+            ...prev,
+            scaffold_network: {
+                nodes: prev.scaffold_network.nodes.filter((n: any) => !toRemove.has(n.id)),
+                edges: prev.scaffold_network.edges.filter((e: any) => !toRemove.has(e.source) && !toRemove.has(e.target)),
+            },
+        }));
+
+        addTrash({
+            label,
+            kind: `Scaffold branch (${toRemove.size} node${toRemove.size === 1 ? "" : "s"})`,
+            restore: () => {
+                setTarget(prev => {
+                    const existingNodeIds = new Set(prev.scaffold_network.nodes.map((n: any) => n.id));
+                    const existingEdgeIds = new Set(prev.scaffold_network.edges.map((e: any) => e.id));
+                    return {
+                        ...prev,
+                        scaffold_network: {
+                            nodes: [...prev.scaffold_network.nodes, ...removedNodes.filter((n: any) => !existingNodeIds.has(n.id))],
+                            edges: [...prev.scaffold_network.edges, ...removedEdges.filter((e: any) => !existingEdgeIds.has(e.id))],
+                        },
+                    };
+                });
+            },
+        });
+    }
 
     // Function to get nodes connected to a specific label in the graph
     function getNodesConnectedToLabel(graph: ScaffoldGraph, label: string) {
@@ -30,8 +88,8 @@ const GraphComponent: React.FC<any> = () => {
 
     // State declarations
     const [currentPage, setCurrentPage] = useState(1);
-    const [nodesArray, setNodesArray] = useState<{ node: any, smiles: string, size: number, img: string }[]>([]);
-    const [displayNodesArray, setDisplayNodesArray] = useState<{ node: any, smiles: string, size: number, img: string }[]>([]);
+    const [nodesArray, setNodesArray] = useState<{ node: any, smiles: string, size: number, img: string, originalIds?: (string | number)[] }[]>([]);
+    const [displayNodesArray, setDisplayNodesArray] = useState<{ node: any, smiles: string, size: number, img: string, originalIds?: (string | number)[] }[]>([]);
 
     // Effect to update nodesArray and displayNodesArray when graph changes
     useEffect(() => {
@@ -40,6 +98,7 @@ const GraphComponent: React.FC<any> = () => {
             smiles: node.smiles,
             size: node.molCounts,
             img: node.image,
+            originalIds: node.originalIds,
         }));
         tempNodesArray.sort((a, b) => b.size - a.size);
         setNodesArray(tempNodesArray);
@@ -108,13 +167,24 @@ const GraphComponent: React.FC<any> = () => {
             <Grid>
                 {displayNodesArray
                     .slice((currentPage - 1) * nodesPerPage, currentPage * nodesPerPage)
-                    .map(({ node, smiles, size, img }) => (
+                    .map(({ node, smiles, size, img, originalIds }) => (
                         <Grid.Col span={4}>
                             <Card key={node} shadow="sm" padding="lg" radius="md" withBorder>
                                 <p>Node ID: {node}</p>
                                 <img src={img} alt={smiles} />
                                 <p>Scaffold Matches: {size}</p>
-                                <Button onClick={() => filterNodes(node, "attr", 3)}>Neighbour Nodes</Button>
+                                {originalIds && originalIds.length > 0 && (
+                                    <p title={originalIds.join(', ')}>
+                                        Dataset ID{originalIds.length > 1 ? 's' : ''}: {originalIds.slice(0, 3).join(', ')}
+                                        {originalIds.length > 3 ? ` +${originalIds.length - 3} more` : ''}
+                                    </p>
+                                )}
+                                <Group gap="xs" mt="xs">
+                                    <Button onClick={() => filterNodes(node, "attr", 3)}>Neighbour Nodes</Button>
+                                    <Button color="red" variant="light" leftSection={<IconTrash size={14} />} onClick={() => deleteBranch(node, smiles)}>
+                                        Delete Branch
+                                    </Button>
+                                </Group>
                             </Card>
                         </Grid.Col>
                     ))}

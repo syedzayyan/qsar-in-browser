@@ -52,6 +52,14 @@ export default function MLLayout({ children }) {
   // One-off prediction
   // -----------------------------
   async function oneOffPred() {
+    if (localStorage.getItem("fingerprint") === "chemeleon") {
+      pushNotification({
+        type: "warning",
+        message: "Predicting a single molecule isn't supported yet for CheMeleon embeddings.",
+      });
+      return;
+    }
+
     const requestId = `machine_learning_${Date.now()}_${Math.random()
       .toString(36)
       .slice(2)}`;

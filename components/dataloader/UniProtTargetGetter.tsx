@@ -26,6 +26,7 @@ export default function UniProtTargetGetter() {
 
   function fetchTarget(e) {
     e.preventDefault();
+    if (loading) return; // a second Enter while the first search is in flight
     setLoading(true);
     fetch(
       `https://rest.uniprot.org/uniprotkb/search?query=${encodeURIComponent(targetQuery)}+AND+reviewed:true&fields=accession,id,protein_name,organism_name&format=json&size=25`,

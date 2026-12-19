@@ -1,4 +1,4 @@
-import { useContext, useState, useEffect, useMemo } from "react";
+import { useContext, useState, useEffect, useMemo, useRef } from "react";
 import TargetContext from "../../context/TargetContext";
 import LigandContext from "../../context/LigandContext";
 import NotificationContext from "../../context/NotificationContext";
@@ -35,6 +35,10 @@ export default function PubChemBioassayGetter() {
   const [ligandSearch, setLigandSearch] = useState(false);
   const [loading, setLoading] = useState(false);
   const [progress, setProgress] = useState(0);
+  // `disabled={loading}` only takes effect on the next render, so a fast
+  // double-click would start a second CID->SMILES resolution racing the first.
+  // This flips synchronously on the click itself.
+  const fetchInFlight = useRef(false);
 
   // -----------------------------
   // Fetch the whole bioactivity table for the confirmed UniProt accession once
@@ -100,6 +104,8 @@ export default function PubChemBioassayGetter() {
   // -----------------------------
   async function fetchData() {
     if (!unit || matchingRows.length === 0) return;
+    if (fetchInFlight.current) return;
+    fetchInFlight.current = true;
 
     setLigandSearch(false);
     setLoading(true);
@@ -140,6 +146,7 @@ export default function PubChemBioassayGetter() {
       pushNotification({ type: "warning", message: PUBCHEM_DOWN_MESSAGE });
     } finally {
       setLoading(false);
+      fetchInFlight.current = false;
     }
   }
 
@@ -168,7 +175,7 @@ export default function PubChemBioassayGetter() {
               value={unit}
               onChange={setUnit}
               data={unitOptions}
-              disabled={unitOptions.length === 0}
+              disabled={unitOptions.length === 0 || loading}
               mb="lg"
             />
 
@@ -176,7 +183,12 @@ export default function PubChemBioassayGetter() {
               <h3>{matchingRows.length.toLocaleString()} matching activities</h3>
             </div>
 
-            <Button fullWidth onClick={fetchData} disabled={!unit || matchingRows.length === 0 || loading}>
+            <Button
+              fullWidth
+              onClick={fetchData}
+              loading={loading}
+              disabled={!unit || matchingRows.length === 0 || loading}
+            >
               Fetch Full Dataset
             </Button>
           </>

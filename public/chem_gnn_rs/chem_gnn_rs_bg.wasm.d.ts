@@ -1,0 +1,32 @@
+/* tslint:disable */
+/* eslint-disable */
+export const memory: WebAssembly.Memory;
+export const __wbg_wasmchemeleon_free: (a: number, b: number) => void;
+export const __wbg_wasmtrainer_free: (a: number, b: number) => void;
+export const averageCheckpoints: (a: any) => [number, number, number, number];
+export const wasmchemeleon_embed: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
+export const wasmchemeleon_embedBatch: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
+export const wasmchemeleon_hiddenDim: (a: number) => number;
+export const wasmchemeleon_new: (a: number, b: number) => [number, number, number];
+export const wasmtrainer_embedBatchForCache: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
+export const wasmtrainer_embedForCache: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
+export const wasmtrainer_exportCheckpoint: (a: number) => [number, number, number, number];
+export const wasmtrainer_fromPretrained: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => [number, number, number];
+export const wasmtrainer_hiddenDim: (a: number) => number;
+export const wasmtrainer_loadCheckpoint: (a: number, b: number, c: number) => [number, number];
+export const wasmtrainer_new: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: any) => [number, number, number];
+export const wasmtrainer_numParams: (a: number) => number;
+export const wasmtrainer_numSeen: (a: number) => number;
+export const wasmtrainer_predict: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
+export const wasmtrainer_predictFromEmbedding: (a: number, b: number, c: number) => [number, number, number];
+export const wasmtrainer_trainBatch: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number, number];
+export const wasmtrainer_trainBatchFromEmbeddings: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
+export const wasmtrainer_trainStep: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
+export const __wbindgen_malloc: (a: number, b: number) => number;
+export const __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;
+export const __wbindgen_free: (a: number, b: number, c: number) => void;
+export const __wbindgen_exn_store: (a: number) => void;
+export const __externref_table_alloc: () => number;
+export const __wbindgen_externrefs: WebAssembly.Table;
+export const __externref_table_dealloc: (a: number) => void;
+export const __wbindgen_start: () => void;

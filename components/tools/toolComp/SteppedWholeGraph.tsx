@@ -25,11 +25,17 @@ import {
   IconChevronLeft,
   IconRefresh,
   IconArrowBarToLeft,
+  IconTrash,
 } from '@tabler/icons-react';
 import TargetContext from '../../../context/TargetContext';
+import TrashContext from '../../../context/TrashContext';
 
 const BASE_CARD_WIDTH = 180;   // base size all cards share
-const BASE_CARD_HEIGHT = 220;  // adjust to taste
+// Tall enough for image + 2-line SMILES + semantic/match badges + the
+// (up to 2-line) original-dataset-ID line on "whole" nodes - that ID line
+// used to overflow past the card's border since the height didn't account
+// for it (see overflow: hidden below as a backstop for any future growth).
+const BASE_CARD_HEIGHT = 268;
 const ACTIVE_WIDTH_FACTOR = 1.35; // how much wider a highlighted card is
 const NODES_PER_COLUMN_PAGE = 20; // cap per column so a large scaffold set doesn't render unbounded
 
@@ -38,11 +44,16 @@ const ScaffoldNetworkTreeView = ({
   graph = null,
   reverse = true,
 }) => {
-  const { target } = useContext(TargetContext);
+  const { target, setTarget } = useContext(TargetContext);
+  const { addTrash } = useContext(TrashContext);
   const theme = useMantineTheme();
   const { colorScheme } = useMantineColorScheme();
 
   const graphData = graph || target?.scaffold_network || { nodes: [], edges: [] };
+  // Deleting a branch mutates the global scaffold network, so it's only
+  // offered when this view is reading straight from context, not when it's
+  // rendering a caller-supplied subgraph snapshot (e.g. a "neighbours" modal).
+  const canDelete = !graph;
 
   /* -----------------------------
    * Scroll ref
@@ -170,6 +181,80 @@ const ScaffoldNetworkTreeView = ({
   );
 
   /* -----------------------------
+   * Delete branch
+   * ----------------------------- */
+  const deleteBranch = useCallback(
+    (nodeId) => {
+      const node = nodeMap[nodeId];
+      if (!node) return;
+
+      // Walk the same direction the UI drills in, so "delete this branch"
+      // removes exactly what a user would reach by clicking deeper from
+      // this node - not the graph-edge direction, which is the opposite.
+      const nextOf = reverse ? parentsOf : childrenOf;
+      const toRemove = new Set([nodeId]);
+      const queue = [nodeId];
+      while (queue.length) {
+        const current = queue.shift();
+        for (const next of nextOf[current] || []) {
+          if (!toRemove.has(next)) {
+            toRemove.add(next);
+            queue.push(next);
+          }
+        }
+      }
+
+      const label = node.smiles || nodeId;
+      if (!window.confirm(`Delete "${label}" and its ${toRemove.size - 1} descendant node(s) from the scaffold network? You can undo this from the Recycle Bin.`)) {
+        return;
+      }
+
+      // Captured before filtering, so the trash entry's restore() can put
+      // exactly these nodes/edges back - not "everything currently in
+      // toRemove", which would go stale if the graph changes before undo.
+      const removedNodes = graphData.nodes.filter((n) => toRemove.has(n.id));
+      const removedEdges = graphData.edges.filter((e) => toRemove.has(e.source) || toRemove.has(e.target));
+
+      setTarget((prev) => ({
+        ...prev,
+        scaffold_network: {
+          nodes: prev.scaffold_network.nodes.filter((n) => !toRemove.has(n.id)),
+          edges: prev.scaffold_network.edges.filter(
+            (e) => !toRemove.has(e.source) && !toRemove.has(e.target),
+          ),
+        },
+      }));
+
+      setColumns((prev) => {
+        const idx = prev.findIndex((col) => col.includes(nodeId));
+        if (idx === -1) return prev.map((col) => col.filter((id) => !toRemove.has(id)));
+        const trimmed = prev.slice(0, idx + 1).map((col) => col.filter((id) => !toRemove.has(id)));
+        return trimmed;
+      });
+      setActivePath((prev) => prev.filter((id) => !toRemove.has(id)));
+
+      addTrash({
+        label,
+        kind: `Scaffold branch (${toRemove.size} node${toRemove.size === 1 ? "" : "s"})`,
+        restore: () => {
+          setTarget((prev) => {
+            const existingNodeIds = new Set(prev.scaffold_network.nodes.map((n) => n.id));
+            const existingEdgeIds = new Set(prev.scaffold_network.edges.map((e) => e.id));
+            return {
+              ...prev,
+              scaffold_network: {
+                nodes: [...prev.scaffold_network.nodes, ...removedNodes.filter((n) => !existingNodeIds.has(n.id))],
+                edges: [...prev.scaffold_network.edges, ...removedEdges.filter((e) => !existingEdgeIds.has(e.id))],
+              },
+            };
+          });
+        },
+      });
+    },
+    [nodeMap, parentsOf, childrenOf, reverse, setTarget, graphData, addTrash],
+  );
+
+  /* -----------------------------
    * Reset
    * ----------------------------- */
   const resetView = () => {
@@ -218,6 +303,7 @@ const ScaffoldNetworkTreeView = ({
           minWidth: width,
           height,
           boxSizing: 'border-box',
+          overflow: 'hidden',
           borderColor: isHighlighted
             ? theme.colors[theme.primaryColor][6]
             : undefined,
@@ -239,7 +325,23 @@ const ScaffoldNetworkTreeView = ({
             height={imageSize * 0.5}
             fit="contain"
           />
-          {hasNext && <IconChevronRight size={16} />}
+          <Group gap={4}>
+            {canDelete && (
+              <ActionIcon
+                size="sm"
+                variant="subtle"
+                color="red"
+                title="Delete this branch"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  deleteBranch(node.id);
+                }}
+              >
+                <IconTrash size={14} />
+              </ActionIcon>
+            )}
+            {hasNext && <IconChevronRight size={16} />}
+          </Group>
         </Group>
 
         <Stack gap={4} mt="xs">
@@ -254,6 +356,12 @@ const ScaffoldNetworkTreeView = ({
               <Badge size="xs" variant="light">
                 # Match {node.molCounts}
               </Badge>
+            )}
+            {node.originalIds && node.originalIds.length > 0 && (
+              <Text size="xs" c="dimmed" lineClamp={2} title={node.originalIds.join(', ')}>
+                ID: {node.originalIds.slice(0, 3).join(', ')}
+                {node.originalIds.length > 3 ? ` +${node.originalIds.length - 3} more` : ''}
+              </Text>
             )}
           </Stack>
         </Stack>

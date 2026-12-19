@@ -100,8 +100,11 @@ export default function ScaffoldSettings() {
       // small delay to let UI update if needed
       await new Promise((r) => setTimeout(r, 60));
 
-      // Collect smiles and call your scaffold function
+      // Collect smiles (and the original dataset IDs they came from, so
+      // leaf nodes in the resulting network can be traced back to the
+      // source rows) and call the scaffold function.
       const smiles_list = ligand.map((x: any) => x.canonical_smiles);
+      const ids_list = ligand.map((x: any) => x.id);
 
       // Serialize as plain JSON
       // const serialised_graph = serializeGraph(network_graph);
@@ -112,6 +115,7 @@ export default function ScaffoldSettings() {
         function: "scaffold_network",
         params: params,
         smiles_list: smiles_list,
+        ids_list: ids_list,
       })
 
       pushNotification({

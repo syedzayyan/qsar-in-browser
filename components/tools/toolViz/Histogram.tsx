@@ -1,6 +1,7 @@
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import * as d3 from "d3";
 import MoleculeStructure from "../toolComp/MoleculeStructure";
+import ActivityInterpretation from "../../ui-comps/ActivityInterpretation";
 import TargetContext from "../../../context/TargetContext";
 import { round } from "mathjs";
 import { useDisclosure } from "@mantine/hooks";
@@ -18,6 +19,14 @@ type HistogramProps = {
   yLabel?: string;
   toolTipData?: any[];
   children?: React.ReactNode;
+  // The per-molecule-card modal always shows the raw activity/prediction
+  // value, but the full natural-language interpretation (e.g. "this is a
+  // -log10 potency value...") is only relevant where the histogram's data
+  // *is* activity/predictions (Screen) - repeating the same explanation on
+  // every card is just noise on pages like Activity or Similarity, where
+  // it's either redundant with the page's own framing or (on Similarity)
+  // not even about the thing being browsed.
+  showActivityInterpretation?: boolean;
 };
 
 export default function Histogram({
@@ -26,6 +35,7 @@ export default function Histogram({
   yLabel = "",
   toolTipData = [],
   children,
+  showActivityInterpretation = false,
 }: HistogramProps) {
   const [dimensions, setDimensions] = useState({ width: 300, height: 300 });
   const [opened, { open, close }] = useDisclosure(false);
@@ -311,8 +321,17 @@ export default function Histogram({
                   {(() => {
                     const activityCol = target.activity_columns?.[0];
                     const label = activityCol || "predictions";
-                    const value = x[activityCol] !== undefined ? round(x[activityCol], 4) : x.predictions !== undefined ? round(x.predictions, 4) : "N/A";
-                    return <span>{label}: {value}</span>;
+                    const rawValue = x[activityCol] !== undefined ? x[activityCol] : x.predictions;
+                    if (rawValue === undefined || rawValue === null) return <span>{label}: N/A</span>;
+                    const task = target.machine_learning_inference_type === "classification" ? "classification" : "regression";
+                    return (
+                      <>
+                        <span>{label}: {round(rawValue, 4)}</span>
+                        {showActivityInterpretation && (
+                          <ActivityInterpretation columnName={label} value={Number(rawValue)} task={task} />
+                        )}
+                      </>
+                    );
                   })()}
                 </div>
                 <div style={{ marginTop: 6, fontSize: 12 }}>

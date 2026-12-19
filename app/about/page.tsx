@@ -22,8 +22,8 @@ import {
 import { IconMoon, IconSun } from '@tabler/icons-react';
 import Link from 'next/link';
 
-// your README import (as in your example)
-import AboutSection from '../../README.md';
+// The README's text, inlined at build time by next.config.mjs.
+const AboutSection = process.env.NEXT_PUBLIC_README ?? '';
 
 export default function AboutPage() {
   const { colorScheme, setColorScheme } = useMantineColorScheme();
